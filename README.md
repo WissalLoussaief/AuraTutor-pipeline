@@ -1,7 +1,6 @@
 # xCARE: Topology-Aware Continual LoRA for Concept Drift Mitigation (Journal Extension)
 
-This repository contains the official implementation, datasets, and experimental results for the journal paper: 
-**"Topology-Aware Continual Low-Rank Adaptation for Concept Drift Mitigation in Knowledge Tracing"**.
+This repository contains the official implementation, datasets, and experimental results for the journal paper.
 
 ## 📌 Core Contribution: The Memory Sanctuary Mechanism
 This work introduces the **Memory Sanctuary**, a novel mechanism designed to significantly reduce catastrophic forgetting during model adaptation. It combines three key components:
