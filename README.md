@@ -1,18 +1,19 @@
-# xCARE: Topology-Aware Continual LoRA for Concept Drift Mitigation (Journal Extension)
+# xCARE: Continual LoRA Adaptation for Knowledge Tracing under Concept Drift
 
 Official implementation, data and experimental results for the paper submitted to the *Journal of Educational Data Mining* (JEDM).
 
-> **Paper:** *<full title>* — <authors>, <year>. <DOI or preprint link once available>
+> **Paper:** *<full title>*, <authors>, <year>. <DOI or preprint link once available>
 
-## Core contribution: the Memory Sanctuary mechanism
+## Overview
 
-The Memory Sanctuary is designed to reduce catastrophic forgetting when a knowledge-tracing model is adapted to a concept drift. It combines three components:
+xCARE adapts a pretrained xLSTM knowledge-tracing model to a detected concept drift with a low-rank adapter (LoRA) whose capacity is routed by the drift type (sudden, gradual, recurring). A decision-support layer (AuraTutor: retrieval-augmented agent and teacher dashboard) turns the diagnosis into remediation proposals for the teacher.
 
-- **Functional distillation**: a KL-divergence term computed on a learner-disjoint retention split (`H_retain`).
-- **Stratified replay**: a replay buffer sampled from the pre-drift distribution.
-- **Asymmetric early stopping**: a quadratic penalty that balances stability (retention) and plasticity (post-drift accuracy).
+The experiments answer four questions:
 
-**Key result.** Over 15 seeds, the Memory Sanctuary reduces Backward Transfer (BWT) loss to `-8.85 ± 1.72` points (`-0.98` with asymmetric early stopping), compared with `-22.4` for standard unconstrained LoRA, while keeping strong post-drift performance.
+1. Does the adapter restore predictive performance on learners never seen during adaptation?
+2. How much does adaptation degrade the historical (pre-drift) behaviour (Backward Transfer, BWT), compared with full fine-tuning (FFT) and with replay?
+3. What does adaptation change in the remediation decisions, and what happens when the drift detector makes errors (routing audit)?
+4. How robust are the results across 15 random seeds?
 
 ## Repository structure
 
@@ -21,47 +22,91 @@ The Memory Sanctuary is designed to reduce catastrophic forgetting when a knowle
 ├── README.md
 ├── LICENSE
 ├── requirements.txt
-├── code/             Notebook(s): data loading, Memory Sanctuary training, Pareto sweep, RAG evaluation
-├── aura_tutor_app/   Streamlit app of the AuraTutor decision-support system (Phase 3)
-├── data/             Pretrained weights, feature metadata, RAG annotations (large files: see below)
-├── results/          results_long.csv, paired_tests.csv, predictions.pkl
-└── manuscript/       LaTeX source and generated figures
+├── code/
+│   └── xCARE_experiments.ipynb
+├── aura_tutor_app/
+│   ├── teacher_dashboard.py     teacher-facing dashboard
+│   ├── rag_engine.py            retrieval-augmented agent
+│   ├── adaptation_engine.py     adaptation logic
+│   ├── bridge_xcare.py          interface with the xCARE model
+│   ├── inference.py             model inference
+│   ├── missions.py              remediation missions
+│   ├── evaluate_rag.py          RAG evaluation
+│   ├── knowledge_base.json      remediation knowledge base
+│   ├── model_features.json
+│   └── secrets.toml.example     template for the API key (copy to secrets.toml)
+├── data/
+│   ├── reliable_xlstm_model.pth       pretrained base model (W0)
+│   ├── baseline_block.csv             historical (pre-drift) block
+│   ├── drift_block.csv                post-drift block
+│   ├── drift_alert_snapshot_25.json   example drift diagnostic
+│   └── model_features.json
+└── results/                     outputs of the notebook and paper figures
 ```
-
-| Folder | Content |
-|---|---|
-| `code/` | `xCARE_Official_Implementation_v3.ipynb`, the full pipeline. |
-| `aura_tutor_app/` | Streamlit application. See `aura_tutor_app/README.md` to run it. |
-| `data/` | `reliable_xlstm_model.pth`, `model_features.json`, RAG annotations. |
-| `results/` | Per-seed metrics (`results_long.csv`), statistical tests (`paired_tests.csv`), raw predictions (`predictions.pkl`). |
-| `manuscript/` | LaTeX source and figures. |
 
 ## Quick start
 
-1. Clone the repository.
-2. Install the dependencies: `pip install -r requirements.txt`.
-3. Download the large data files (next section) and place them in `data/`.
-4. Open `code/xCARE_Official_Implementation_v3.ipynb` in Google Colab or JupyterLab.
-   If you run it locally, set `CFG["DRIVE_DIR"]` at the top of the notebook to the path of this repository's `data/` folder.
-5. Run all cells in order. The notebook has a checkpointing mechanism (`RESILIENT RUN`) that resumes training automatically after an interruption.
+1. Clone the repository and install the dependencies: `pip install -r requirements.txt`.
+2. Download the large tensor files (see "Large data files") and place them in `data/`.
+3. Open `code/xCARE_experiments.ipynb` in Google Colab or JupyterLab and run all cells in order.
+   - On Colab, the notebook mounts Google Drive; set `DATA_DIR` in the first cell to your folder.
+   - Locally, set the environment variables `XCARE_DATA_DIR` (default `../data/`) and `XCARE_RESULTS_DIR` (default `../results/`).
+4. Step 4 (retrieval-augmented agent) needs a Groq API key in the `GROQ_API_KEY` environment variable (or a Colab secret). It is never stored in the repository.
 
-The Groq API key used by the RAG evaluation is read from the `GROQ_API_KEY` environment variable (or Colab secret). It is never stored in the repository.
+All random seeds are fixed: `SEED = 42` for the main run and 15 seeds (`42, 100, 2026, 777, 999, 1234, 111, 222, 333, 444, 555, 666, 888, 7777, 8888`) for the statistical evaluations. Steps 11-bis and 12 resume automatically after a disconnection.
 
-## Main results (held-out test, 15 seeds)
+## Notebook steps
 
-| Quantity | Value |
+| Step | Content |
 |---|---|
-| Sudden drift, accuracy | 0.717 ± 0.028 |
-| Sudden drift, AUC-ROC | 0.820 ± 0.015 |
-| Memory retention (BWT), Memory Sanctuary | -8.85 ± 1.72 |
-| Memory retention (BWT), standard full fine-tuning | -11.69 |
-| Trainable parameters | 9,504 (56 % fewer than full fine-tuning) |
+| 1-3 | Environment, seeds, base model (W0, frozen), ingestion of the drift diagnostic |
+| 4 | Retrieval-augmented agent and teacher dashboard (human-in-the-loop, simulated validation) |
+| 5-6 | LoRA router (rank / alpha / epochs / learning rate by drift type) and adaptation |
+| 7 | Evaluation on never-seen learners (Accuracy, AUC-ROC, F1, RMSE); pilot-study statistics; TAM and SUS |
+| 8 | Backward Transfer on the historical block |
+| 9, 9-bis | Ablations: full fine-tuning; static LoRA (r = 16) |
+| 10 | Sensitivity to the LoRA rank (15 seeds) |
+| 11 | Gradual and recurring drift, 15 seeds, Wilcoxon test and Cohen's d |
+| 11-bis | Corrected evaluation: temporal held-out split, original model reloaded, BWT, remediation decisions |
+| 12 | Decision audit, detector-error routing, replay baseline, learner-level bootstrap |
 
-All values can be recomputed from `results/results_long.csv`. Statistical tests (paired, per seed) are in `results/paired_tests.csv`.
+## Results (`results/`)
 
-## Large data files
+| File | Content |
+|---|---|
+| `eval_corrigee_par_seed.csv` | Step 11-bis: per-seed held-out metrics, BWT and remediation decisions (original, LoRA, FFT) |
+| `eval_corrigee_resume.csv` | Step 11-bis: mean and standard deviation over the 15 seeds |
+| `exp12_audit_par_seed.csv` | Step 12: unneeded and missed remediations, per-learner change rates |
+| `exp12_routage_resume.csv` | Step 12: accuracy and decision changes under detector errors (epsilon from 0 to 0.5) |
+| `exp12_replay_resume.csv` | Step 12: LoRA, FFT and FFT with replay of historical sequences |
+| `exp12_bootstrap.csv` | Step 12: 95 % confidence intervals (resampling of learners) |
+| `exp12_params.csv` | Step 12: trainable parameters and storage reduction |
+| `fig9_bwt_revised.pdf` | Paper figure: Backward Transfer |
+| `fig_routing.pdf` | Paper figure: routing under detector errors |
+| `predictions.pkl` | Raw per-seed predictions (Python pickle: load only from a trusted source) |
 
-GitHub's size limits prevent hosting the pre-processed tensors (`.pt`) and `train_block.csv` in this repository. Download the files below and place them in `data/`:
+## Main results (held-out test, sudden drift, 15 seeds)
+
+| Model | AUC-ROC | Accuracy | BWT (accuracy, points) |
+|---|---|---|---|
+| Original (no adaptation) | 0.633 | 0.580 | 0 |
+| Continual-LoRA (r = 16) | 0.937 ± 0.008 | 0.865 ± 0.017 | -20.9 ± 1.9 |
+| FFT, budget equal to LoRA | 0.943 ± 0.005 | 0.875 ± 0.009 | -20.4 ± 1.2 |
+| FFT with replay (Step 12, half of the history) | 0.925 ± 0.010 | 0.850 ± 0.021 | -10.7 ± 2.1 |
+
+- LoRA restores post-drift performance, but with the adapter kept active it forgets as much as full fine-tuning. Its advantages are storage (9,504 trainable parameters against 21,569 for a full copy, 55.9 % fewer) and the possibility of disabling the adapter to recover the original model exactly.
+- Routing between the original model and the adapter protects stationary data when the drift detector is reliable; the accuracy lost when the detector errs is in `exp12_routage_resume.csv`.
+- Gradual and recurring drifts (Step 11) and the rank sensitivity (Step 10) are printed by the notebook; see the paper for the tables.
+
+## Data
+
+The benchmark is the public ASSISTments 2009-2010 dataset (`<license / source URL>`). Pilot-study data (30 learners, TAM / SUS questionnaires) are released only in anonymised or aggregated form.
+
+`data/drift_alert_snapshot_25.json` is an example of the diagnostic produced by the drift-detection module. The notebook reads `drift_alert.json` if present, otherwise this snapshot.
+
+### Large data files
+
+GitHub's size limits prevent hosting the tensors (`X_baseline_tensor.pt`, `y_baseline_tensor.pt`, `X_drift_tensor.pt`, `y_drift_tensor.pt`) and the other large files directly. Download them and place them in `data/`:
 
 | # | File | Link |
 |---|---|---|
@@ -75,28 +120,17 @@ GitHub's size limits prevent hosting the pre-processed tensors (`.pt`) and `trai
 
 A permanent archive (Zenodo DOI) will be added here: `<DOI>`.
 
-## Data and ethics
+## AuraTutor application
 
-The benchmark is the public ASSISTments 2009–2010 dataset (`<license / source URL>`). Pilot-study data (learners, TAM/SUS questionnaires) are released only in anonymised or aggregated form.
+`aura_tutor_app/` contains the Streamlit prototype. To run it:
 
-## Citation
-
-```bibtex
-@article{loussaief2026xcare,
-  title   = {<full title>},
-  author  = {Loussaief, Wissal and Yanes, Nacim},
-  journal = {Journal of Educational Data Mining},
-  year    = {2026}
-}
 ```
+cp aura_tutor_app/secrets.toml.example aura_tutor_app/secrets.toml   # then add your API key
+streamlit run aura_tutor_app/teacher_dashboard.py
+```
+
+`secrets.toml` is listed in `.gitignore` and must never be committed.
 
 ## License
 
 See [`LICENSE`](LICENSE).
-
-## 📥 Large Data Files (Tensors & Train Block)
-Due to GitHub's file size limits, the large pre-processed tensors (`.pt`) and the `train_block.csv` are not hosted directly in this repository. You can download them from our public Google Drive folder:
-
-👉 **[Download Tensors and Train Block from Google Drive](https://drive.google.com/file/d/1FHgAZrWVuf0zgrzWn5Ilh5434lwXu5eU/view?usp=sharing, https://drive.google.com/file/d/1ZDLq3DxTpY9XZTLWFjcIltkH5_Czim8E/view?usp=sharing, https://drive.google.com/file/d/1_ZV7VG17pRjhiPsEt_SDo9K4Gy9Jjf0p/view?usp=sharing, https://drive.google.com/file/d/1azZFLjZi81GycjnBhV8UyA1Vl9-V8lKM/view?usp=sharing, https://drive.google.com/file/d/1cEqsTQ5oTZzvbUMgSjoeLJ9T2uIPDL88/view?usp=sharing, https://drive.google.com/file/d/1dIfS3Lvmx9CeYmgOND98tZ6-6OetynMs/view?usp=sharing, https://drive.google.com/file/d/1goyXEXMtH_qlHffIXQ5S_lg6ia3ASI9s/view?usp=sharing)**
-
-*Once downloaded, place these files inside the `data/` folder of this repository before running the notebook.*
