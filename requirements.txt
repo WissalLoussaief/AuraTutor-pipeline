@@ -1,1 +1,14 @@
-
+# Versions used for the reported experiments (Python 3.13, Colab GPU).
+# Older versions may work but were not tested.
+torch>=2.14
+peft>=0.22
+numpy
+pandas
+scipy
+scikit-learn
+matplotlib
+langchain
+langchain-core
+langchain-groq
+pydantic
+streamlit
